@@ -15,59 +15,43 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Create an ephemeral SSH key
+      - name: Create a Kubernetes cluster
+        uses: helm/kind-action@v1.12.0
+
+      - name: Build, deploy, and verify
+        shell: bash
         run: |
+          set -euo pipefail
+          cleanup() {
+            if [[ -n "${port_forward_pid:-}" ]]; then
+              kill "$port_forward_pid" 2>/dev/null || true
+            fi
+            rm -rf docker/.ssh
+          }
+          trap cleanup EXIT
+
           mkdir -p docker/.ssh
           ssh-keygen -q -t ed25519 -N "" -f docker/.ssh/id_ed25519
           chmod 600 docker/.ssh/id_ed25519
 
-      - name: Build the Docker images
-        run: docker compose -f docker/compose.yml build target controller
+          docker build -f docker/Dockerfile -t ansible-nginx-target:local docker
+          docker build -f docker/Controller.Dockerfile -t ansible-nginx-controller:local .
+          kind load docker-image ansible-nginx-target:local ansible-nginx-controller:local
 
-      - name: Deploy twice and verify idempotence
-        env:
-          ANSIBLE_VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          compose=(docker compose -f docker/compose.yml)
-          "${compose[@]}" up -d target
+          kubectl create secret generic ansible-ssh-key \
+            --from-file=id_ed25519=docker/.ssh/id_ed25519 \
+            --from-file=id_ed25519.pub=docker/.ssh/id_ed25519.pub \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl apply -f k8s/target.yaml
+          kubectl rollout status deployment/nginx-target --timeout=180s
+          kubectl apply -f k8s/ansible-job.yaml
+          kubectl wait --for=condition=complete job/ansible-deploy --timeout=300s
 
-          ready=0
-          for attempt in $(seq 1 30); do
-            if "${compose[@]}" run --rm controller ssh \
-              -i /run/ssh/id_ed25519 \
-              -o BatchMode=yes \
-              -o StrictHostKeyChecking=no \
-              -o UserKnownHostsFile=/dev/null \
-              deploy@target true; then
-              ready=1
-              break
-            fi
-            sleep 2
-          done
-          test "$ready" -eq 1
+          job_logs="$(kubectl logs job/ansible-deploy)"
+          printf '%s\n' "$job_logs"
+          grep -Eq 'nginx_target.*changed=0' <<< "$job_logs"
 
-          vault_args=()
-          if [[ -n "${ANSIBLE_VAULT_PASSWORD:-}" ]]; then
-            printf '%s' "$ANSIBLE_VAULT_PASSWORD" > "$RUNNER_TEMP/ansible-vault-password"
-            chmod 600 "$RUNNER_TEMP/ansible-vault-password"
-            vault_args+=(--vault-password-file "$RUNNER_TEMP/ansible-vault-password")
-          fi
-
-          "${compose[@]}" run --rm controller \
-            ansible-playbook "${vault_args[@]}" ansible/playbook.yml
-
-          second_run=$("${compose[@]}" run --rm controller \
-            ansible-playbook "${vault_args[@]}" ansible/playbook.yml)
-          printf '%s\n' "$second_run"
-          grep -Eq 'nginx_target.*changed=0' <<< "$second_run"
-
-          "${compose[@]}" run --rm controller sh -c \
-            'curl --fail --silent http://target/ | grep -q "Nginx"'
-
-      - name: Stop containers and remove ephemeral keys
-        if: always()
-        run: |
-          docker compose -f docker/compose.yml down --volumes --remove-orphans
-          rm -rf docker/.ssh
+          kubectl port-forward service/nginx-target 8080:80 > "$RUNNER_TEMP/port-forward.log" 2>&1 &
+          port_forward_pid=$!
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 \
+            http://127.0.0.1:8080/ | grep -q "Nginx"

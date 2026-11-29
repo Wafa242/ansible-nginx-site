@@ -5,8 +5,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir ansible-core
 
-COPY controller-entrypoint.sh /usr/local/bin/controller-entrypoint
+COPY docker/controller-entrypoint.sh /usr/local/bin/controller-entrypoint
 RUN chmod 0755 /usr/local/bin/controller-entrypoint
+
+COPY ansible /workspace/ansible
+COPY site /workspace/site
 
 ENV ANSIBLE_CONFIG=/workspace/ansible/ansible.cfg
 ENV EDITOR=nano

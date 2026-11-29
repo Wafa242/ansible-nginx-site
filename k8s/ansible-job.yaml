@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ansible-deploy
+  labels:
+    app: ansible-deploy
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: ansible-deploy
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: ansible
+          image: ansible-nginx-controller:local
+          imagePullPolicy: Never
+          args:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              ansible-playbook ansible/playbook.yml
+              second_run="$(ansible-playbook ansible/playbook.yml)"
+              printf '%s\n' "$second_run"
+              printf '%s\n' "$second_run" | grep -Eq 'nginx_target.*changed=0'
+              curl --fail --silent http://nginx-target/ | grep -q Nginx
+          volumeMounts:
+            - name: ssh-private-key
+              mountPath: /run/ssh-source
+              readOnly: true
+      volumes:
+        - name: ssh-private-key
+          secret:
+            secretName: ansible-ssh-key
+            items:
+              - key: id_ed25519
+                path: id_ed25519

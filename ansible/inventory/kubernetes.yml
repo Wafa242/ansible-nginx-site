@@ -3,7 +3,7 @@ all:
     web:
       hosts:
         nginx_target:
-          ansible_host: target
+          ansible_host: nginx-target
           ansible_user: deploy
           ansible_port: 22
           ansible_ssh_private_key_file: /run/ssh/id_ed25519
