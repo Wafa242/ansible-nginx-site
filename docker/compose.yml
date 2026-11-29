@@ -1,0 +1,23 @@
+services:
+  target:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    volumes:
+      - ./.ssh/id_ed25519.pub:/run/authorized_keys:ro
+    restart: unless-stopped
+
+  controller:
+    build:
+      context: .
+      dockerfile: Controller.Dockerfile
+    working_dir: /workspace
+    volumes:
+      - ../:/workspace
+      - ./.ssh/id_ed25519:/run/ssh-source/id_ed25519:ro
+    depends_on:
+      - target
+    profiles:
+      - tools

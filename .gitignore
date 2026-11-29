@@ -1,0 +1,4 @@
+docker/.ssh/
+ansible/.vault_pass
+*.retry
+__pycache__/

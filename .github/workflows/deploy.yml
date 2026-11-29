@@ -1,0 +1,73 @@
+name: Deploy static site
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-and-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Create an ephemeral SSH key
+        run: |
+          mkdir -p docker/.ssh
+          ssh-keygen -q -t ed25519 -N "" -f docker/.ssh/id_ed25519
+          chmod 600 docker/.ssh/id_ed25519
+
+      - name: Build the Docker images
+        run: docker compose -f docker/compose.yml build target controller
+
+      - name: Deploy twice and verify idempotence
+        env:
+          ANSIBLE_VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose -f docker/compose.yml)
+          "${compose[@]}" up -d target
+
+          ready=0
+          for attempt in $(seq 1 30); do
+            if "${compose[@]}" run --rm controller ssh \
+              -i /run/ssh/id_ed25519 \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=no \
+              -o UserKnownHostsFile=/dev/null \
+              deploy@target true; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" -eq 1
+
+          vault_args=()
+          if [[ -n "${ANSIBLE_VAULT_PASSWORD:-}" ]]; then
+            printf '%s' "$ANSIBLE_VAULT_PASSWORD" > "$RUNNER_TEMP/ansible-vault-password"
+            chmod 600 "$RUNNER_TEMP/ansible-vault-password"
+            vault_args+=(--vault-password-file "$RUNNER_TEMP/ansible-vault-password")
+          fi
+
+          "${compose[@]}" run --rm controller \
+            ansible-playbook "${vault_args[@]}" ansible/playbook.yml
+
+          second_run=$("${compose[@]}" run --rm controller \
+            ansible-playbook "${vault_args[@]}" ansible/playbook.yml)
+          printf '%s\n' "$second_run"
+          grep -Eq 'nginx_target[[:space:]]+: ok=[0-9]+ changed=0' <<< "$second_run"
+
+          "${compose[@]}" run --rm controller sh -c \
+            'curl --fail --silent http://target/ | grep -q "Nginx"'
+
+      - name: Stop containers and remove ephemeral keys
+        if: always()
+        run: |
+          docker compose -f docker/compose.yml down --volumes --remove-orphans
+          rm -rf docker/.ssh

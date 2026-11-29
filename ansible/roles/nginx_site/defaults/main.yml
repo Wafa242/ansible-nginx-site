@@ -1,0 +1,5 @@
+---
+nginx_site_document_root: /var/www/html
+nginx_site_owner: root
+nginx_site_group: root
+nginx_site_file_mode: "0644"
