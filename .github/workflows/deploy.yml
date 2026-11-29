@@ -61,7 +61,7 @@ jobs:
           second_run=$("${compose[@]}" run --rm controller \
             ansible-playbook "${vault_args[@]}" ansible/playbook.yml)
           printf '%s\n' "$second_run"
-          grep -Eq 'nginx_target[[:space:]]+: ok=[0-9]+ changed=0' <<< "$second_run"
+          grep -Eq 'nginx_target.*changed=0' <<< "$second_run"
 
           "${compose[@]}" run --rm controller sh -c \
             'curl --fail --silent http://target/ | grep -q "Nginx"'
