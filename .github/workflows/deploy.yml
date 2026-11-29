@@ -17,6 +17,8 @@ jobs:
 
       - name: Create a Kubernetes cluster
         uses: helm/kind-action@v1.12.0
+        with:
+          cluster_name: kind
 
       - name: Build, deploy, and verify
         shell: bash
